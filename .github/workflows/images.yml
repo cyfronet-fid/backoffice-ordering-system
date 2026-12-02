@@ -1,0 +1,203 @@
+# Container images of the backoffice ordering system (backend and frontend), pushed to ghcr.io, and the image
+# references written to the gitops repository (cyfronet-fid/gitops).
+#
+#   push to master -> :stable-<sha7>, :stable -> gitops PR updating versions/<repo>.prod.images (merge = deploy)
+#   pull request   -> build check only (nothing pushed, nothing written to gitops)
+#
+# Single (production) instance. Images: ghcr.io/cyfronet-fid/<repo>-backend and <repo>-frontend. Both are pushed
+# by digest first; tags are applied only after both builds succeed.
+# The frontend bakes its (public) configuration in at build time, see FRONTEND_ARGS.
+name: images
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+concurrency:
+  group: images-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.number) || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: ghcr.io/${{ github.repository_owner }}
+  APP: ${{ github.event.repository.name }}
+  FRONTEND_ARGS: |
+    BACKEND_URL=https://bos.eosc.pl/api
+    KEYCLOAK_HOST=https://access.eosc.pl/auth
+    KEYCLOAK_REALM=pl-node
+    KEYCLOAK_CLIENT=bos-ui
+    MARKETPLACE_URL=https://marketplace.eosc.pl/
+    BECOME_PROVIDER_URL=https://marketplace.eosc.pl/backoffice/providers/new/wizard
+
+jobs:
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      kind: ${{ steps.meta.outputs.kind }}
+      tags: ${{ steps.meta.outputs.tags }}
+    steps:
+      - id: meta
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = pull_request ]; then
+            kind=check; tags="check"
+          else
+            kind=prod; tags="stable-${GITHUB_SHA:0:7} stable"
+          fi
+          { echo "kind=$kind"; echo "tags=$tags"; } | tee -a "$GITHUB_OUTPUT"
+
+  build:
+    needs: meta
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      # a PR check reports every broken component; a real build stops at the first failure
+      fail-fast: ${{ needs.meta.outputs.kind != 'check' }}
+      matrix:
+        component: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        if: needs.meta.outputs.kind != 'check'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.component }}
+          platforms: linux/amd64
+          build-args: ${{ matrix.component == 'frontend' && env.FRONTEND_ARGS || '' }}
+          labels: |
+            org.opencontainers.image.title=${{ env.APP }}-${{ matrix.component }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          # PR check: build only (cacheonly = no image output, nothing pushed)
+          outputs: >-
+            ${{ needs.meta.outputs.kind == 'check' && 'type=cacheonly' ||
+            format('type=image,name={0}/{1}-{2},push-by-digest=true,name-canonical=true,push=true', env.REGISTRY, env.APP, matrix.component) }}
+          cache-from: type=gha,scope=${{ matrix.component }}
+          cache-to: ${{ needs.meta.outputs.kind != 'check' && format('type=gha,scope={0},mode=max', matrix.component) || '' }}
+      - name: Save digest
+        if: needs.meta.outputs.kind != 'check'
+        run: |
+          mkdir -p digests
+          echo "${{ steps.build.outputs.digest }}" > "digests/${{ matrix.component }}"
+      - uses: actions/upload-artifact@v4
+        if: needs.meta.outputs.kind != 'check'
+        with:
+          name: digest-${{ matrix.component }}
+          path: digests/${{ matrix.component }}
+          retention-days: 30
+
+  publish:
+    needs: [meta, build]
+    if: needs.meta.outputs.kind != 'check'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      refs: ${{ steps.tag.outputs.refs }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: digest-*
+          path: digests
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: tag
+        env:
+          TAGS: ${{ needs.meta.outputs.tags }}
+        run: |
+          set -euo pipefail
+          primary="${TAGS%% *}"
+          refs=""
+          components="backend frontend"
+          for c in $components; do
+            [ -s "digests/$c" ] || { echo "::error::missing digest for $c"; exit 1; }
+          done
+          for c in $components; do
+            image="$APP-$c"
+            digest=$(cat "digests/$c")
+            args=()
+            for t in $TAGS; do args+=(-t "$REGISTRY/$image:$t"); done
+            docker buildx imagetools create "${args[@]}" "$REGISTRY/$image@$digest"
+            # BOS_<COMPONENT>_IMAGE=registry/image:tag@digest
+            key="BOS_$(echo "$c" | tr '[:lower:]' '[:upper:]')_IMAGE"
+            refs+="$key=$REGISTRY/$image:$primary@$digest"$'\n'
+          done
+          {
+            echo "refs<<EOF"; printf '%s' "$refs"; echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### Images ($TAGS)"; echo '```'; printf '%s' "$refs"; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  gitops:
+    needs: [meta, publish]
+    if: vars.GITOPS_APP_ID != ''
+    runs-on: ubuntu-latest
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.GITOPS_APP_ID }}
+          private-key: ${{ secrets.GITOPS_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: gitops
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/gitops
+          token: ${{ steps.app.outputs.token }}
+          path: gitops
+      - name: Write the image references (pull request, merging it deploys)
+        working-directory: gitops
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          TAGS: ${{ needs.meta.outputs.tags }}
+          REFS: ${{ needs.publish.outputs.refs }}
+          SHA: ${{ github.sha }}
+          SOURCE: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          uid=$(gh api "/users/${APP_SLUG}%5Bbot%5D" --jq .id 2>/dev/null || true)
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${uid:+$uid+}${APP_SLUG}[bot]@users.noreply.github.com"
+
+          tag="${TAGS%% *}"
+          file="versions/$APP.prod.images"
+          branch="release/$APP-$tag"
+          mkdir -p versions
+          git switch -c "$branch"
+          printf '%s' "$REFS" > "$file"
+          git add "$file"
+          git diff --cached --quiet && { echo "no change"; exit 0; }
+          git commit -m "$APP: prod -> $tag" -m "From $SOURCE@$SHA ($RUN_URL)"
+          git push --force origin "$branch"
+          if [ -z "$(gh pr list -R "$GITHUB_REPOSITORY_OWNER/gitops" --head "$branch" --json number --jq '.[].number')" ]; then
+            # shellcheck disable=SC2016  # backticks are markdown, not command substitution
+            gh pr create -R "$GITHUB_REPOSITORY_OWNER/gitops" --base main --head "$branch" \
+              --title "$APP: prod -> $tag" \
+              --body "$(printf 'Build of [%s](%s/%s/commit/%s).\n\nMerging this PR deploys it to production.\n\n```\n%s```\n\nBuilt by %s' \
+                "${SHA:0:7}" "$GITHUB_SERVER_URL" "$SOURCE" "$SHA" "$REFS" "$RUN_URL")"
+          fi
