@@ -4,20 +4,21 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Development Commands
 
-### Backend (Poetry - run in `/backend` directory)
-- **Start dev server**: `poetry run uvicorn backend.main:app --reload --host localhost`
-- **Run all tests**: `poetry run pytest tests/`
-- **Run unit tests only** (no Docker): `poetry run pytest tests/unit/`
-- **Run integration tests only** (requires Docker): `poetry run pytest tests/integration/`
-- **Lint check**: `poetry run lint`
-- **Format code**: `poetry run format`
-- **Run single test**: `poetry run pytest tests/path/to/test.py::test_function_name`
-- **Database migrations**: `poetry run alembic upgrade head`
-- **Generate migration**: `poetry run alembic revision --autogenerate -m "description"`
-- **Database seeding**: `poetry run db:seed`
-- **Database clear**: `poetry run db:clear`
-- **Generate whitelabel client**: `poetry run wl:generate-client`
-- **Retry whitelabel sync**: `poetry run wl:retry-sync`
+### Backend (uv - run in `/backend` directory)
+- **Install dependencies**: `uv sync`
+- **Start dev server**: `uv run uvicorn backend.main:app --reload --host localhost`
+- **Run all tests**: `uv run pytest tests/`
+- **Run unit tests only** (no Docker): `uv run pytest tests/unit/`
+- **Run integration tests only** (requires Docker): `uv run pytest tests/integration/`
+- **Lint check**: `uv run lint`
+- **Format code**: `uv run format`
+- **Run single test**: `uv run pytest tests/path/to/test.py::test_function_name`
+- **Database migrations**: `uv run alembic upgrade head`
+- **Generate migration**: `uv run alembic revision --autogenerate -m "description"`
+- **Database seeding**: `uv run db-seed`
+- **Database clear**: `uv run db-clear`
+- **Generate whitelabel client**: `uv run wl-generate-client`
+- **Retry whitelabel sync**: `uv run wl-retry-sync`
 
 ### Frontend (npm - run in `/frontend` directory)
 - **Start dev server**: `npm run dev`
