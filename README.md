@@ -3,14 +3,12 @@
 
 ## Backend
 
-All commands are executed in `/backend` dir and inside a poetry shell (unless stated otherwise).
+All commands are executed in `/backend` dir (unless stated otherwise).
 
 
 ### Dependencies
-I recommend using [mise](https://mise.jdx.dev) for python versioning (check `/.mise.toml` for exact version)
-
-- [python 3.12](https://docs.python.org/3/whatsnew/3.12.html)
-- [poetry](https://python-poetry.org) - dependency management, building, packaging, scripting (after installing python, run `python -m pip install poetry` to install)
+- [uv](https://docs.astral.sh/uv/) - dependency management, building, packaging, scripting, python versioning
+- [python 3.12](https://docs.python.org/3/whatsnew/3.12.html) - uv installs the version from `/backend/.python-version`
 
 ### Tech stack
 - [fastapi](https://fastapi.tiangolo.com) - server framework
@@ -24,12 +22,12 @@ Refer to the documentations linked if some info is missing here.
 ### Install deps
 
 ```shell
-poetry install
+uv sync
 ```
 
 ### Run dev server
 ```shell
-poetry run uvicorn backend.main:app --reload --host localhost
+uv run uvicorn backend.main:app --reload --host localhost
 ```
 
 ### Run docker dependencies
@@ -46,18 +44,18 @@ docker compose up --scale bos-backend=0
 
 Run pending migrations:
 ```shell
-poetry run alembic upgrade head
+uv run alembic upgrade head
 ```
 
 Generate a new migration based on your new models
 ```shell
-poetry run alembic revision --autogenerate -m "{MIGRATION NAME}"
+uv run alembic revision --autogenerate -m "{MIGRATION NAME}"
 ```
 
 ### Run tests
 
 ```shell
-poetry run pytest tests/
+uv run pytest tests/
 ```
 
 Coverage is reported automatically after every run.
@@ -78,7 +76,7 @@ tests/
 
 No dependencies needed — just run:
 ```shell
-poetry run pytest tests/unit/
+uv run pytest tests/unit/
 ```
 
 #### Integration tests
@@ -89,19 +87,19 @@ The test database (`postgres_test`) is created and dropped automatically — no 
 Alembic migrations run once per session; tables are truncated between tests.
 
 ```shell
-poetry run pytest tests/integration/
+uv run pytest tests/integration/
 ```
 
 ### Run linters/formatters
 
 Check (lint-only) mode
 ```shell
-poetry run lint
+uv run lint
 ```
 
 Write (format) mode
 ```shell
-poetry run format
+uv run format
 ```
 
 *PS: Tests and linters will also run on GitHub push so you better run and check them locally first :)*
@@ -139,9 +137,7 @@ Check `/backend/backend/config.py` for more details.
 All commands are executed in `/frontend` dir (unless stated otherwise).
 
 ### Dependencies
-I recommend using [mise](https://mise.jdx.dev) for node versioning (check `/.mise.toml` for exact version)
-
-- [node@21](https://nodejs.org/en) - js runtime
+- [node@22](https://nodejs.org/en) - js runtime
 - [npm](https://www.npmjs.com/) - dependency management, building, packaging, scripting (will be installed alongside node)
 
 ### Tech stack
